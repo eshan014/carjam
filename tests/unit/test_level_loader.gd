@@ -4,7 +4,8 @@ extends GutTest
 func _valid_level() -> Dictionary:
 	return {
 		"arena": {"center": [0, 0], "half": [500, 200]},
-		"goal": {"center": [450, 0], "half": [50, 200]},
+		"setting": "parking_lot",
+		"exit": {"side": "right", "offset": 0, "width": 120},
 		"walls": [{"center": [0, 0], "half": [10, 10], "angle": 45}],
 		"cars":
 		[
@@ -19,7 +20,7 @@ func test_valid_level_builds_world() -> void:
 	assert_eq(result.error, "")
 	assert_not_null(result.world)
 	assert_eq(result.world.cars.size(), 2)
-	assert_eq(result.world.walls.size(), 5)
+	assert_eq(result.world.walls.size(), 9)
 	assert_eq(result.world.primary, result.world.cars[0])
 	assert_not_null(result.world.goal)
 
@@ -41,14 +42,6 @@ func test_missing_arena_is_an_error() -> void:
 	var result := LevelLoader.from_dictionary(data)
 	assert_null(result.world)
 	assert_string_contains(result.error, "arena")
-
-
-func test_missing_goal_is_an_error() -> void:
-	var data := _valid_level()
-	data.erase("goal")
-	var result := LevelLoader.from_dictionary(data)
-	assert_null(result.world)
-	assert_string_contains(result.error, "goal")
 
 
 func test_unknown_car_type_is_an_error() -> void:

@@ -1,0 +1,15 @@
+{
+	"name": "Construction Yard",
+	"setting": "construction",
+	"arena": { "center": [500, 324], "half": [440, 290] },
+	"exit": { "side": "right", "offset": 0, "width": 140 },
+	"walls": [],
+	"cars": [
+		{ "type": "pickup", "position": [130, 324], "heading": 0, "primary": true },
+		{ "type": "dump_truck", "position": [350, 140], "heading": 90 },
+		{ "type": "cement_mixer", "position": [350, 500], "heading": 90 },
+		{ "type": "excavator", "position": [600, 324], "heading": 0 },
+		{ "type": "tractor", "position": [780, 180], "heading": 0 },
+		{ "type": "truck", "position": [780, 470], "heading": 90 }
+	]
+}

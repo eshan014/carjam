@@ -36,14 +36,40 @@ func test_full_tank_lasts_at_least_eight_seconds_of_full_throttle() -> void:
 
 
 func test_heavier_classes_have_more_mass() -> void:
-	assert_lt(CarParams.bike().mass, CarParams.compact().mass)
-	assert_lt(CarParams.compact().mass, CarParams.van().mass)
-	assert_lt(CarParams.van().mass, CarParams.truck().mass)
-	assert_lt(CarParams.truck().mass, CarParams.bus().mass)
+	var order := ["bike", "compact", "van", "truck", "bus"]
+	for index in range(order.size() - 1):
+		var lighter := CarParams.by_name(order[index])
+		var heavier := CarParams.by_name(order[index + 1])
+		assert_lt(lighter.mass, heavier.mass, order[index])
 
 
 func test_turning_circles_grow_with_size() -> void:
-	assert_lt(CarParams.bike().turning_radius(), CarParams.compact().turning_radius())
-	assert_lt(CarParams.compact().turning_radius(), CarParams.van().turning_radius())
-	assert_lt(CarParams.van().turning_radius(), CarParams.truck().turning_radius())
-	assert_lt(CarParams.truck().turning_radius(), CarParams.bus().turning_radius())
+	var order := ["bike", "compact", "van", "truck", "bus"]
+	for index in range(order.size() - 1):
+		var tighter := CarParams.by_name(order[index])
+		var wider := CarParams.by_name(order[index + 1])
+		assert_lt(tighter.turning_radius(), wider.turning_radius(), order[index])
+
+
+func test_catalog_entries_only_use_real_property_names() -> void:
+	var blank := CarParams.new()
+	for type_name in VehicleCatalog.names():
+		for key in VehicleCatalog.DATA[type_name]:
+			assert_not_null(blank.get(key), "%s: %s" % [type_name, key])
+
+
+func test_every_setting_roster_lists_real_vehicles() -> void:
+	for setting in LevelSettings.names():
+		var roster := LevelSettings.roster(setting)
+		assert_gt(roster.size(), 0, setting)
+		for type_name in roster:
+			assert_not_null(CarParams.by_name(type_name), "%s: %s" % [setting, type_name])
+
+
+func test_every_vehicle_type_is_in_some_roster() -> void:
+	for type_name in CarParams.type_names():
+		var found := false
+		for setting in LevelSettings.names():
+			if LevelSettings.roster(setting).has(type_name):
+				found = true
+		assert_true(found, type_name)

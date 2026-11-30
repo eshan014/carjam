@@ -16,11 +16,19 @@ const OTHER_COLORS: Array[Color] = [
 ]
 const GOAL_COLOR := Color(0.2, 0.9, 0.3, 0.35)
 
+const SETTING_COLORS := {
+	"construction": Color(0.62, 0.52, 0.36),
+	"parking_lot": Color(0.24, 0.26, 0.3),
+	"traffic_jam": Color(0.14, 0.14, 0.16),
+}
+
 var _level_paths: Array[String] = []
 var _level_index := 0
 var _world: SimWorld = null
 var _driven: SimCar = null
 var _error := ""
+var _setting := ""
+var _level_name := ""
 
 
 func _ready() -> void:
@@ -74,6 +82,7 @@ func _draw() -> void:
 	if _world == null:
 		_draw_text(_error, Vector2(40.0, 50.0), 32, Color.TOMATO)
 		return
+	draw_rect(get_viewport_rect(), SETTING_COLORS.get(_setting, Color.BLACK))
 	_draw_box(_world.goal, GOAL_COLOR)
 	for wall in _world.walls:
 		_draw_box(wall, Color.DIM_GRAY)
@@ -112,6 +121,8 @@ func _draw_hud() -> void:
 	var params := car.params
 	var number := _world.cars.find(car) + 1
 	_draw_text("Driving %d: %s" % [number, params.type_name], Vector2(40.0, 40.0), 24, Color.WHITE)
+	var place := "%s  (%s)" % [_level_name, _setting.replace("_", " ")]
+	_draw_text(place, Vector2(40.0, 122.0), 16, Color.WHITE)
 	_draw_fuel_bar(car)
 	var stats := (
 		"mass %d   accel %d   top speed %d   speed %d"
@@ -169,12 +180,16 @@ func _reset() -> void:
 	if _level_paths.is_empty():
 		_world = null
 		_driven = null
+		_setting = ""
+		_level_name = ""
 		_error = "No level files in " + LEVEL_FOLDER
 		queue_redraw()
 		return
 	var result := LevelLoader.from_file(_level_paths[_level_index])
 	_world = result.world
 	_error = result.error
+	_setting = result.setting
+	_level_name = result.level_name
 	_driven = null if _world == null else _world.primary
 	queue_redraw()
 
