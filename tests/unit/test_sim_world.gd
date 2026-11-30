@@ -141,3 +141,20 @@ func test_car_after_cycles_in_both_directions() -> void:
 
 func test_car_after_with_no_cars_is_null() -> void:
 	assert_null(_world.car_after(null, 1))
+
+
+func test_bounds_cover_every_wall() -> void:
+	_world.add_wall(OrientedBox.make(Vector2(0, 0), 0.0, Vector2(10, 5)))
+	_world.add_wall(OrientedBox.make(Vector2(100, 50), 0.0, Vector2(20, 10)))
+	var bounds := _world.bounds()
+	assert_almost_eq(bounds.position.x, -10.0, 0.001)
+	assert_almost_eq(bounds.position.y, -5.0, 0.001)
+	assert_almost_eq(bounds.end.x, 120.0, 0.001)
+	assert_almost_eq(bounds.end.y, 60.0, 0.001)
+
+
+func test_bounds_include_rotated_corners() -> void:
+	_world.add_wall(OrientedBox.make(Vector2.ZERO, PI / 4.0, Vector2(10, 10)))
+	var bounds := _world.bounds()
+	assert_almost_eq(bounds.end.x, 10.0 * sqrt(2.0), 0.001)
+	assert_almost_eq(bounds.position.x, -10.0 * sqrt(2.0), 0.001)

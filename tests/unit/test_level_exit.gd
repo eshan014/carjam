@@ -138,3 +138,12 @@ func test_closed_side_stops_the_car() -> void:
 		world.step(1.0 / 60.0)
 	assert_gt(world.primary.state.position.y, -200.0)
 	assert_false(world.is_won())
+
+
+func test_level_bounds_include_the_goal_pocket() -> void:
+	var world := LevelLoader.from_dictionary(_level(_exit("right", 0.0, 120.0))).world
+	var bounds := world.bounds()
+	assert_almost_eq(bounds.position.x, -420.0, 0.001)
+	assert_almost_eq(bounds.position.y, -220.0, 0.001)
+	assert_almost_eq(bounds.end.x, 580.0, 0.001)
+	assert_almost_eq(bounds.end.y, 220.0, 0.001)
