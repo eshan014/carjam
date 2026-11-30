@@ -1,9 +1,20 @@
 class_name LevelLoader
 extends RefCounted
 ## Builds a SimWorld from level data. Units are pixels, angles are degrees.
-## The arena box generates the four outer walls; "walls" adds extra obstacles.
+##
+## The arena box is ringed by walls, except for the "exit": a gap in one side. Outside the
+## gap is a small closed pocket that holds the goal, so nothing can be pushed out of the world.
+## The exit offset slides the gap along its side: to the right on top/bottom, down on left/right.
+## The arena's own angle is ignored (arenas are axis-aligned).
 
 const WALL_THICKNESS := 20.0
+const POCKET_DEPTH := 140.0
+const FACES := {
+	"top": {"normal": Vector2(0, -1), "along": Vector2(1, 0)},
+	"bottom": {"normal": Vector2(0, 1), "along": Vector2(1, 0)},
+	"left": {"normal": Vector2(-1, 0), "along": Vector2(0, 1)},
+	"right": {"normal": Vector2(1, 0), "along": Vector2(0, 1)},
+}
 
 
 static func from_file(path: String) -> LevelLoadResult:
@@ -22,37 +33,124 @@ static func from_json(text: String) -> LevelLoadResult:
 
 
 static func from_dictionary(data: Dictionary) -> LevelLoadResult:
+	var setting := str(data.get("setting", ""))
+	if not LevelSettings.is_valid(setting):
+		var known := ", ".join(LevelSettings.names())
+		return LevelLoadResult.fail("'setting' must be one of: " + known)
 	var arena := _box(data.get("arena"))
 	if arena == null:
 		return LevelLoadResult.fail("'arena' needs 'center' and 'half' as [x, y]")
-	var goal := _box(data.get("goal"))
-	if goal == null:
-		return LevelLoadResult.fail("'goal' needs 'center' and 'half' as [x, y]")
+	var problem := _exit_problem(data.get("exit"), arena)
+	if problem != "":
+		return LevelLoadResult.fail(problem)
 
 	var world := SimWorld.new()
-	world.goal = goal
-	_add_arena_walls(world, arena)
+	_add_arena_walls(world, arena, data["exit"])
+	_add_pocket(world, arena, data["exit"])
+	problem = _add_extra_walls(world, data.get("walls", []))
+	if problem == "":
+		problem = _add_cars(world, data.get("cars", []))
+	if problem == "" and world.primary == null:
+		problem = 'One car needs "primary": true'
+	if problem != "":
+		return LevelLoadResult.fail(problem)
+	return LevelLoadResult.ok(world, setting, str(data.get("name", "")))
 
-	var extra_walls: Variant = data.get("walls", [])
-	if typeof(extra_walls) != TYPE_ARRAY:
-		return LevelLoadResult.fail("'walls' must be a list")
-	for index in range(extra_walls.size()):
-		var wall := _box(extra_walls[index])
+
+## Returns a message when the exit description is unusable, or "" when it is fine.
+static func _exit_problem(entry: Variant, arena: OrientedBox) -> String:
+	if typeof(entry) != TYPE_DICTIONARY:
+		return "'exit' needs 'side', 'offset' and 'width'"
+	if not FACES.has(str(entry.get("side", ""))):
+		return "'exit' side must be one of: top, bottom, left, right"
+	var offset: Variant = entry.get("offset", 0.0)
+	var width: Variant = entry.get("width")
+	if not _is_number(offset) or not _is_number(width):
+		return "'exit' offset and width must be numbers"
+	if float(width) <= 0.0:
+		return "'exit' width must be more than 0"
+	var span := _half_extent(arena, FACES[entry["side"]]["along"])
+	if absf(float(offset)) + float(width) / 2.0 >= span:
+		return "'exit' does not fit on that side of the arena"
+	return ""
+
+
+static func _add_arena_walls(world: SimWorld, arena: OrientedBox, exit_data: Dictionary) -> void:
+	var gap_middle := float(exit_data.get("offset", 0.0))
+	var gap_half := float(exit_data["width"]) / 2.0
+	for side in FACES:
+		var normal: Vector2 = FACES[side]["normal"]
+		var along: Vector2 = FACES[side]["along"]
+		var base := arena.center + normal * (_half_extent(arena, normal) + WALL_THICKNESS / 2.0)
+		# Walls reach past the arena corners so neighbouring walls overlap and leave no hole.
+		var reach := _half_extent(arena, along) + WALL_THICKNESS
+		if side != exit_data["side"]:
+			_add_strip(world, base, along, reach * 2.0)
+			continue
+		var low := gap_middle - gap_half
+		var high := gap_middle + gap_half
+		_add_strip(world, base + along * (low - reach) / 2.0, along, low + reach)
+		_add_strip(world, base + along * (high + reach) / 2.0, along, reach - high)
+
+
+## A closed box outside the gap. The goal fills it, so the exit leads somewhere finite.
+static func _add_pocket(world: SimWorld, arena: OrientedBox, exit_data: Dictionary) -> void:
+	var normal: Vector2 = FACES[exit_data["side"]]["normal"]
+	var along: Vector2 = FACES[exit_data["side"]]["along"]
+	var width := float(exit_data["width"])
+	var mouth := (
+		arena.center
+		+ normal * (_half_extent(arena, normal) + WALL_THICKNESS)
+		+ along * float(exit_data.get("offset", 0.0))
+	)
+	var goal_size := Vector2(width, POCKET_DEPTH)
+	if normal.x != 0.0:
+		goal_size = Vector2(POCKET_DEPTH, width)
+	world.goal = OrientedBox.make(mouth + normal * POCKET_DEPTH / 2.0, 0.0, goal_size / 2.0)
+
+	var wall_length := POCKET_DEPTH + WALL_THICKNESS
+	var side_shift := width / 2.0 + WALL_THICKNESS / 2.0
+	var wall_middle := mouth + normal * wall_length / 2.0
+	_add_strip(world, wall_middle + along * side_shift, normal, wall_length)
+	_add_strip(world, wall_middle - along * side_shift, normal, wall_length)
+	var cap_middle := mouth + normal * (POCKET_DEPTH + WALL_THICKNESS / 2.0)
+	_add_strip(world, cap_middle, along, width + WALL_THICKNESS * 2.0)
+
+
+## Adds a wall strip centered at `at`. Its length runs along `direction` (an axis direction).
+static func _add_strip(world: SimWorld, at: Vector2, direction: Vector2, length: float) -> void:
+	if length <= 0.0:
+		return
+	var half := Vector2(length, WALL_THICKNESS) / 2.0
+	if direction.x == 0.0:
+		half = Vector2(WALL_THICKNESS, length) / 2.0
+	world.add_wall(OrientedBox.make(at, 0.0, half))
+
+
+## Half the arena's size along an axis-aligned direction.
+static func _half_extent(arena: OrientedBox, axis: Vector2) -> float:
+	return arena.half_size.x if axis.x != 0.0 else arena.half_size.y
+
+
+static func _add_extra_walls(world: SimWorld, entries: Variant) -> String:
+	if typeof(entries) != TYPE_ARRAY:
+		return "'walls' must be a list"
+	for index in range(entries.size()):
+		var wall := _box(entries[index])
 		if wall == null:
-			return LevelLoadResult.fail("Wall %d needs 'center' and 'half' as [x, y]" % index)
+			return "Wall %d needs 'center' and 'half' as [x, y]" % index
 		world.add_wall(wall)
+	return ""
 
-	var cars: Variant = data.get("cars", [])
-	if typeof(cars) != TYPE_ARRAY:
-		return LevelLoadResult.fail("'cars' must be a list")
-	for index in range(cars.size()):
-		var problem := _add_car(world, cars[index], index)
+
+static func _add_cars(world: SimWorld, entries: Variant) -> String:
+	if typeof(entries) != TYPE_ARRAY:
+		return "'cars' must be a list"
+	for index in range(entries.size()):
+		var problem := _add_car(world, entries[index], index)
 		if problem != "":
-			return LevelLoadResult.fail(problem)
-
-	if world.primary == null:
-		return LevelLoadResult.fail('One car needs "primary": true')
-	return LevelLoadResult.ok(world)
+			return problem
+	return ""
 
 
 static func _add_car(world: SimWorld, entry: Variant, index: int) -> String:
@@ -68,7 +166,6 @@ static func _add_car(world: SimWorld, entry: Variant, index: int) -> String:
 	var degrees: Variant = entry.get("heading", 0.0)
 	if not _is_number(degrees):
 		return "Car %d 'heading' must be a number (degrees)" % index
-
 	var fuel: Variant = entry.get("fuel", params.fuel_capacity)
 	if not _is_number(fuel) or float(fuel) < 0.0:
 		return "Car %d 'fuel' must be a number, 0 or more" % index
@@ -81,19 +178,6 @@ static func _add_car(world: SimWorld, entry: Variant, index: int) -> String:
 			return "Only one car can be primary"
 		world.primary = car
 	return ""
-
-
-static func _add_arena_walls(world: SimWorld, arena: OrientedBox) -> void:
-	var inner := arena.half_size
-	var half_thick := WALL_THICKNESS / 2.0
-	var wide := Vector2(inner.x + WALL_THICKNESS, half_thick)
-	var tall := Vector2(half_thick, inner.y + WALL_THICKNESS)
-	var edge_x := inner.x + half_thick
-	var edge_y := inner.y + half_thick
-	world.add_wall(OrientedBox.make(arena.center + Vector2(0, -edge_y), 0.0, wide))
-	world.add_wall(OrientedBox.make(arena.center + Vector2(0, edge_y), 0.0, wide))
-	world.add_wall(OrientedBox.make(arena.center + Vector2(-edge_x, 0), 0.0, tall))
-	world.add_wall(OrientedBox.make(arena.center + Vector2(edge_x, 0), 0.0, tall))
 
 
 ## Returns null when the entry is not a valid box description.
