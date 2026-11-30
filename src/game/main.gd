@@ -58,6 +58,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_show_flat = not _show_flat
 			_view.visible = not _show_flat
 			queue_redraw()
+		elif event.keycode == KEY_F:
+			_rig.set_following(not _rig.following)
 		elif event.keycode == KEY_TAB and _world != null:
 			var step := -1 if event.shift_pressed else 1
 			_select(_world.car_after(_driven, step))
@@ -90,6 +92,7 @@ func _physics_process(delta: float) -> void:
 
 	_world.step(delta)
 	_view.sync_state(_driven, delta)
+	_rig.subject = WorldScale.to_3d(_driven.state.position)
 	queue_redraw()
 
 
@@ -155,7 +158,9 @@ func _draw_hud() -> void:
 	var bottom := get_viewport_rect().size.y
 	var level_file := _level_paths[_level_index].get_file()
 	var line_one := "Tab / click / 1-9: switch car    R: restart    [ ]: level (%s)" % level_file
-	var line_two := "Right-drag: orbit    Wheel: zoom    Q / E: turn camera    F1: flat view"
+	var follow_state := "on" if _rig.following else "off"
+	var line_two := "Right-drag: orbit    Wheel: zoom    Q / E: turn camera"
+	line_two += "    F: follow camera (%s)    F1: flat view" % follow_state
 	_draw_text(line_one, Vector2(40.0, bottom - 34.0), 16, Color.WHITE)
 	_draw_text(line_two, Vector2(40.0, bottom - 14.0), 16, Color.WHITE)
 	if _world.is_won():
@@ -237,6 +242,7 @@ func _reset(reframe: bool) -> void:
 	var ground: Color = SETTING_COLORS.get(_setting, Color.DIM_GRAY)
 	_view.show_world(_world, ground)
 	if _world != null and reframe:
+		_rig.subject = WorldScale.to_3d(_driven.state.position)
 		var bounds := _world.bounds()
 		var middle := WorldScale.to_3d(bounds.get_center())
 		_rig.frame(middle, bounds.size * WorldScale.METERS_PER_PIXEL / 2.0)
