@@ -89,7 +89,7 @@ func _physics_process(delta: float) -> void:
 	_driven.input = CarInput.make(throttle, steer)
 
 	_world.step(delta)
-	_view.sync_state(_driven)
+	_view.sync_state(_driven, delta)
 	queue_redraw()
 
 

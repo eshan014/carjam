@@ -1,8 +1,11 @@
 class_name WorldView3D
 extends Node3D
 ## Draws a SimWorld in 3D. Read-only: it never changes the simulation.
+## Each car body sits in a "tilt" node that BodyMotion rocks: nose up when accelerating,
+## nose down when braking, leaning out in turns, bouncing after impacts.
 
 const WALL_HEIGHT := 1.2
+const RIDE_HEIGHT := 0.12
 const GROUND_MARGIN := 60.0
 const PLATE_MARGIN := 0.6
 const PRIMARY_COLOR := Color.STEEL_BLUE
@@ -19,7 +22,9 @@ const OTHER_COLORS: Array[Color] = [
 
 var _world: SimWorld = null
 var _car_nodes: Array[Node3D] = []
+var _tilts: Array[Node3D] = []
 var _plates: Array[MeshInstance3D] = []
+var _motions: Array[BodyMotion] = []
 
 
 ## Throws away the old scene and builds the 3D copy of a world.
@@ -28,7 +33,9 @@ func show_world(world: SimWorld, ground_color: Color) -> void:
 		remove_child(child)
 		child.queue_free()
 	_car_nodes.clear()
+	_tilts.clear()
 	_plates.clear()
+	_motions.clear()
 	_world = world
 	if world == null:
 		return
@@ -39,11 +46,12 @@ func show_world(world: SimWorld, ground_color: Color) -> void:
 	_add_goal(world.goal)
 	for index in range(world.cars.size()):
 		_add_car(world.cars[index], index)
-	sync_state(null)
+	sync_state(null, 0.0)
 
 
-## Moves every car node to match the simulation. `driven` gets a white plate under it.
-func sync_state(driven: SimCar) -> void:
+## Moves every car node to match the simulation and rocks its body.
+## `driven` gets a white plate under it.
+func sync_state(driven: SimCar, dt: float) -> void:
 	if _world == null:
 		return
 	for index in range(_world.cars.size()):
@@ -52,6 +60,10 @@ func sync_state(driven: SimCar) -> void:
 		node.position = WorldScale.to_3d(car.state.position)
 		node.rotation.y = WorldScale.yaw(car.state.heading)
 		_plates[index].visible = car == driven
+
+		var motion := _motions[index]
+		motion.update(car.state.heading, car.velocity(), dt)
+		_tilts[index].rotation = Vector3(motion.roll, 0.0, motion.pitch)
 
 
 func _add_environment(ground_color: Color) -> void:
@@ -107,15 +119,22 @@ func _add_car(car: SimCar, index: int) -> void:
 		color = PRIMARY_COLOR
 
 	var node := Node3D.new()
+
+	# Everything that rocks goes inside the tilt node, which sits at ride height.
+	var tilt := Node3D.new()
+	tilt.position.y = RIDE_HEIGHT
+	node.add_child(tilt)
+
 	var body := _make_box(Vector3(length, height, width), color)
 	body.position.y = height / 2.0
-	node.add_child(body)
+	tilt.add_child(body)
 
 	# The gold strip marks the front. The model's local +X is the way the car faces.
 	var nose := _make_box(Vector3(0.12, height * 0.3, width * 0.9), Color.GOLD)
 	nose.position = Vector3(length / 2.0, height * 0.35, 0.0)
-	node.add_child(nose)
+	tilt.add_child(nose)
 
+	# The plate and label stay level, outside the tilt.
 	var plate := _make_box(Vector3(length + PLATE_MARGIN, 0.04, width + PLATE_MARGIN), Color.WHITE)
 	plate.position.y = 0.02
 	plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -129,12 +148,14 @@ func _add_car(car: SimCar, index: int) -> void:
 	label.font_size = 48
 	label.pixel_size = 0.01
 	label.outline_size = 12
-	label.position.y = height + 0.8
+	label.position.y = height + RIDE_HEIGHT + 0.8
 	node.add_child(label)
 
 	add_child(node)
 	_car_nodes.append(node)
+	_tilts.append(tilt)
 	_plates.append(plate)
+	_motions.append(BodyMotion.new())
 
 
 func _make_box(size: Vector3, color: Color, transparent: bool = false) -> MeshInstance3D:
