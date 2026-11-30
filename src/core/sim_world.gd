@@ -34,6 +34,20 @@ func is_lost() -> bool:
 	return true
 
 
+## Smallest rectangle that contains every wall. Used to frame the camera.
+func bounds() -> Rect2:
+	var result := Rect2()
+	var first := true
+	for wall in walls:
+		for corner in wall.corners():
+			if first:
+				result = Rect2(corner, Vector2.ZERO)
+				first = false
+			else:
+				result = result.expand(corner)
+	return result
+
+
 ## The car under a point, or null. Later cars win where cars overlap.
 func car_at(point: Vector2) -> SimCar:
 	for index in range(cars.size() - 1, -1, -1):

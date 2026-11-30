@@ -1,8 +1,9 @@
 extends Node2D
-## Prototype player.
-## W/A/S/D or arrows: drive.  1-9, Tab / Shift+Tab or a mouse click: pick the car to drive.
-## R: restart.  [ and ]: previous / next level.
-## Get the primary (blue) car into the green zone.
+## Prototype player. The simulation is flat; the 3D view only draws it.
+## W/A/S/D or arrows: drive.   1-9, Tab / Shift+Tab or left click: pick the car to drive.
+## Right mouse drag: orbit.   Wheel: zoom.   Q / E: turn the camera.
+## F1: flat 2D debug view.   R: restart.   [ and ]: previous / next level.
+## Get the primary (blue) car out through the exit into the green zone.
 
 const LEVEL_FOLDER := "res://levels"
 const PRIMARY_COLOR := Color.STEEL_BLUE
@@ -15,12 +16,13 @@ const OTHER_COLORS: Array[Color] = [
 	Color.SADDLE_BROWN,
 ]
 const GOAL_COLOR := Color(0.2, 0.9, 0.3, 0.35)
-
 const SETTING_COLORS := {
 	"construction": Color(0.62, 0.52, 0.36),
 	"parking_lot": Color(0.24, 0.26, 0.3),
 	"traffic_jam": Color(0.14, 0.14, 0.16),
 }
+## Height above the ground (meters) at which a mouse click looks for a car.
+const PICK_HEIGHT := 0.7
 
 var _level_paths: Array[String] = []
 var _level_index := 0
@@ -29,14 +31,21 @@ var _driven: SimCar = null
 var _error := ""
 var _setting := ""
 var _level_name := ""
+var _show_flat := false
+var _view: WorldView3D
+var _rig: OrbitRig
 
 
 func _ready() -> void:
+	_view = WorldView3D.new()
+	add_child(_view)
+	_rig = OrbitRig.new()
+	add_child(_rig)
 	for file_name in DirAccess.get_files_at(LEVEL_FOLDER):
 		if file_name.ends_with(".json"):
 			_level_paths.append(LEVEL_FOLDER + "/" + file_name)
 	_level_paths.sort()
-	_reset()
+	_reset(true)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -45,6 +54,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_change_level(1)
 		elif event.keycode == KEY_BRACKETLEFT:
 			_change_level(-1)
+		elif event.keycode == KEY_F1:
+			_show_flat = not _show_flat
+			_view.visible = not _show_flat
+			queue_redraw()
 		elif event.keycode == KEY_TAB and _world != null:
 			var step := -1 if event.shift_pressed else 1
 			_select(_world.car_after(_driven, step))
@@ -54,12 +67,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		and event.button_index == MOUSE_BUTTON_LEFT
 		and _world != null
 	):
-		_select(_world.car_at(get_global_mouse_position()))
+		var point: Variant = _pick_point(event.position)
+		if point != null:
+			_select(_world.car_at(point))
 
 
 func _physics_process(delta: float) -> void:
 	if Input.is_physical_key_pressed(KEY_R):
-		_reset()
+		_reset(false)
 	if _world == null:
 		return
 	for number in range(mini(_world.cars.size(), 9)):
@@ -74,22 +89,29 @@ func _physics_process(delta: float) -> void:
 	_driven.input = CarInput.make(throttle, steer)
 
 	_world.step(delta)
+	_view.sync_state(_driven)
 	queue_redraw()
 
 
 func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, 0.0)
 	if _world == null:
+		draw_rect(get_viewport_rect(), Color.BLACK)
 		_draw_text(_error, Vector2(40.0, 50.0), 32, Color.TOMATO)
 		return
+	if _show_flat:
+		_draw_flat_world()
+	draw_set_transform(Vector2.ZERO, 0.0)
+	_draw_hud()
+
+
+func _draw_flat_world() -> void:
 	draw_rect(get_viewport_rect(), SETTING_COLORS.get(_setting, Color.BLACK))
 	_draw_box(_world.goal, GOAL_COLOR)
 	for wall in _world.walls:
 		_draw_box(wall, Color.DIM_GRAY)
 	for index in range(_world.cars.size()):
 		_draw_car(_world.cars[index], index)
-	draw_set_transform(Vector2.ZERO, 0.0)
-	_draw_hud()
 
 
 func _draw_car(car: SimCar, index: int) -> void:
@@ -121,17 +143,21 @@ func _draw_hud() -> void:
 	var params := car.params
 	var number := _world.cars.find(car) + 1
 	_draw_text("Driving %d: %s" % [number, params.type_name], Vector2(40.0, 40.0), 24, Color.WHITE)
-	var place := "%s  (%s)" % [_level_name, _setting.replace("_", " ")]
-	_draw_text(place, Vector2(40.0, 122.0), 16, Color.WHITE)
 	_draw_fuel_bar(car)
 	var stats := (
 		"mass %d   accel %d   top speed %d   speed %d"
 		% [params.mass, params.acceleration(), params.max_speed, absf(car.state.speed)]
 	)
 	_draw_text(stats, Vector2(40.0, 100.0), 16, Color.WHITE)
-	var level_name := _level_paths[_level_index].get_file()
-	var hint := "Tab / click / 1-9: switch car    R: restart    [ ]: level (%s)" % level_name
-	_draw_text(hint, Vector2(40.0, get_viewport_rect().size.y - 14.0), 16, Color.WHITE)
+	var place := "%s  (%s)" % [_level_name, _setting.replace("_", " ")]
+	_draw_text(place, Vector2(40.0, 122.0), 16, Color.WHITE)
+
+	var bottom := get_viewport_rect().size.y
+	var level_file := _level_paths[_level_index].get_file()
+	var line_one := "Tab / click / 1-9: switch car    R: restart    [ ]: level (%s)" % level_file
+	var line_two := "Right-drag: orbit    Wheel: zoom    Q / E: turn camera    F1: flat view"
+	_draw_text(line_one, Vector2(40.0, bottom - 34.0), 16, Color.WHITE)
+	_draw_text(line_two, Vector2(40.0, bottom - 14.0), 16, Color.WHITE)
 	if _world.is_won():
 		_draw_text("SOLVED! Press R to reset", Vector2(40.0, 150.0), 32, Color.WHITE)
 	elif _world.is_lost():
@@ -169,20 +195,37 @@ func _select(car: SimCar) -> void:
 		_driven = car
 
 
+## Where a mouse click lands in simulation pixels, or null if it hits no ground.
+func _pick_point(screen_position: Vector2) -> Variant:
+	if _show_flat:
+		return get_global_mouse_position()
+	var camera := get_viewport().get_camera_3d()
+	if camera == null:
+		return null
+	var origin := camera.project_ray_origin(screen_position)
+	var direction := camera.project_ray_normal(screen_position)
+	var hit: Variant = Plane(Vector3.UP, PICK_HEIGHT).intersects_ray(origin, direction)
+	if hit == null:
+		return null
+	return WorldScale.from_3d(hit)
+
+
 func _change_level(step: int) -> void:
 	if _level_paths.is_empty():
 		return
 	_level_index = posmod(_level_index + step, _level_paths.size())
-	_reset()
+	_reset(true)
 
 
-func _reset() -> void:
+## Reloads the level. The camera is re-aimed only when `reframe` is true (new level).
+func _reset(reframe: bool) -> void:
 	if _level_paths.is_empty():
 		_world = null
 		_driven = null
 		_setting = ""
 		_level_name = ""
 		_error = "No level files in " + LEVEL_FOLDER
+		_view.show_world(null, Color.BLACK)
 		queue_redraw()
 		return
 	var result := LevelLoader.from_file(_level_paths[_level_index])
@@ -191,6 +234,12 @@ func _reset() -> void:
 	_setting = result.setting
 	_level_name = result.level_name
 	_driven = null if _world == null else _world.primary
+	var ground: Color = SETTING_COLORS.get(_setting, Color.DIM_GRAY)
+	_view.show_world(_world, ground)
+	if _world != null and reframe:
+		var bounds := _world.bounds()
+		var middle := WorldScale.to_3d(bounds.get_center())
+		_rig.frame(middle, bounds.size * WorldScale.METERS_PER_PIXEL / 2.0)
 	queue_redraw()
 
 
